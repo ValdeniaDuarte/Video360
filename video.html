@@ -43,13 +43,13 @@ small{color:var(--mut);display:block;margin-top:6px}
   <canvas id="cv"></canvas>
   <div id="st">Toque em “Gravar” para abrir a câmera.</div>
   <div class="row">
-    <button class="p" id="rec">Gravar 14 s</button>
+    <button class="p" id="rec">Gravar 15 s</button>
     <button id="flip">Virar câmera</button>
   </div>
   <div class="row">
     <label class="btn" for="fVid">Escolher vídeo da galeria</label><input id="fVid" type="file" accept="video/*">
   </div>
-  <small>Grava 14 s sem som e descarta os 3 primeiros. Fica 8 s normais + os mesmos 8 s ao contrário em 1,2x (≈ 14,7 s). Os 3 s finais da gravação não entram. Mantenha a tela ligada durante o processamento.</small>
+  <small>Grava 15 s sem som e descarta os 3 primeiros. O vídeo final tem 12 s em velocidade normal, sem inversão. Mantenha a tela ligada durante o processamento.</small>
 </div>
 </main>
 
@@ -61,7 +61,7 @@ small{color:var(--mut);display:block;margin-top:6px}
 
 <video id="cam" playsinline muted style="display:none"></video>
 <script>
-const CW=720,CH=1280,FPS=24,SKIP=3,KEEP=8,RS=1.2,REC=14;
+const CW=720,CH=1280,FPS=24,SKIP=3,KEEP=12,REC=15;
 const $=id=>document.getElementById(id),cv=$('cv'),ctx=cv.getContext('2d'),cam=$('cam');
 cv.width=CW;cv.height=CH;
 let frame=null,stream=null,facing='environment',mode='idle',busy=false,outBlob=null,outUrl=null;
@@ -121,42 +121,28 @@ const once=(el,ev,ms)=>new Promise(r=>{const f=()=>{el.removeEventListener(ev,f)
 
 async function process(blob){
   mode='busy';
+  const v=document.createElement('video');
   try{
-    const v=document.createElement('video');v.muted=true;v.playsInline=true;v.src=URL.createObjectURL(blob);
+    v.muted=true;v.playsInline=true;v.src=URL.createObjectURL(blob);
     await once(v,'loadeddata',8000);
     if(!isFinite(v.duration)){v.currentTime=1e101;await once(v,'seeked',3000);}
     const avail=Math.min(KEEP,v.duration-SKIP);
-    if(!(avail>=1))throw new Error('Vídeo curto demais (precisa de pelo menos 4 s).');
-    const n=Math.floor(avail*FPS),c=document.createElement('canvas');c.width=CW;c.height=CH;
-    const g=c.getContext('2d'),blobs=[];
-    for(let i=0;i<n;i++){
-      v.currentTime=SKIP+i/FPS;await once(v,'seeked',1500);
-      g.fillStyle='#000';g.fillRect(0,0,CW,CH);cover(g,v,v.videoWidth,v.videoHeight);
-      blobs.push(await new Promise(r=>c.toBlob(r,'image/jpeg',.88)));
-      st('Preparando quadros '+(i+1)+'/'+n);
-    }
-    URL.revokeObjectURL(v.src);
-    const dur=n/FPS,T=dur+dur/RS,cache=new Map();
-    const want=(i,d)=>{
-      for(let k=0;k<8;k++){const j=i+d*k;
-        if(j>=0&&j<n&&!cache.has(j)){cache.set(j,null);createImageBitmap(blobs[j]).then(b=>{if(cache.has(j))cache.set(j,b)})}}
-      for(const [k,b] of cache)if(Math.abs(k-i)>16){if(b)b.close();cache.delete(k)}
-    };
-    want(0,1);await new Promise(r=>setTimeout(r,400));
+    if(!(avail>=1))throw new Error('Vídeo curto demais (precisa de mais de '+SKIP+' s).');
+    v.currentTime=SKIP;await once(v,'seeked',3000);
     mode='render';
-    const rp=recordFor(cv.captureStream(30),T+.3),t0=performance.now();let last=null;
+    const rp=recordFor(cv.captureStream(30),avail+.3);
+    await v.play();
     await new Promise(done=>{(function loop(){
-      const t=(performance.now()-t0)/1000;
-      if(t>=T){done();return}
-      let i,d;
-      if(t<dur){i=Math.floor(t*FPS);d=1}else{i=Math.floor((dur-(t-dur)*RS)*FPS);d=-1}
-      i=Math.max(0,Math.min(n-1,i));want(i,d);
-      const b=cache.get(i);if(b)last=b;
-      if(last){ctx.drawImage(last,0,0,CW,CH);if(frame)ctx.drawImage(frame,0,0,CW,CH)}
-      st('Gerando vídeo… '+Math.round(t/T*100)+'%');
+      const el=v.currentTime-SKIP;
+      if(el>=avail||v.ended){done();return}
+      ctx.fillStyle='#000';ctx.fillRect(0,0,CW,CH);cover(ctx,v,v.videoWidth,v.videoHeight);
+      if(frame)ctx.drawImage(frame,0,0,CW,CH);
+      st('Gerando vídeo… '+Math.round(el/avail*100)+'%');
       requestAnimationFrame(loop);
     })()});
+    v.pause();
     outBlob=await rp;
+    URL.revokeObjectURL(v.src);
     if(outUrl)URL.revokeObjectURL(outUrl);
     outUrl=URL.createObjectURL(outBlob);$('out').src=outUrl;$('ov').style.display='flex';
     st('Pronto! Grave outro quando quiser.');
