@@ -47,6 +47,7 @@ small{color:var(--mut);display:block;margin-top:6px}
   <div class="row">
     <button class="p" id="rec">Gravar 15 s</button>
     <button id="flip">Virar câmera</button>
+    <button id="lens">Trocar lente</button>
   </div>
   <div class="row">
     <label class="btn" for="fVid">Escolher vídeo da galeria</label><input id="fVid" type="file" accept="video/*">
@@ -94,14 +95,37 @@ $('fFrame').onchange=e=>{
 };
 try{const u=localStorage.getItem('orbita_vframe');if(u)loadFrame(u,localStorage.getItem('orbita_vname')||'')}catch(e){}
 
+let devId=null,triedWide=false;
+const isBack=d=>!/front|frontal|user/i.test(d.label);
+async function lenses(){
+  try{return (await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput'&&isBack(d))}catch(e){return []}
+}
 async function startCam(){
   try{
     if(stream)stream.getTracks().forEach(t=>t.stop());
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1080},height:{ideal:1920}},audio:false});
-    cam.srcObject=stream;await cam.play();mode='live';st('Câmera pronta.');
+    const vc={width:{ideal:1080},height:{ideal:1920}};
+    if(devId)vc.deviceId={exact:devId};else vc.facingMode=facing;
+    stream=await navigator.mediaDevices.getUserMedia({video:vc,audio:false});
+    if(facing==='environment'&&!devId&&!triedWide){
+      triedWide=true;
+      const w=(await lenses()).find(d=>/ultra|ang?ular|0[.,]5/i.test(d.label));
+      if(w){devId=w.deviceId;return startCam()}
+    }
+    try{const tr=stream.getVideoTracks()[0],cp=tr.getCapabilities?tr.getCapabilities():{};
+      if(cp.zoom&&cp.zoom.min<1)await tr.applyConstraints({advanced:[{zoom:cp.zoom.min}]})}catch(x){}
+    cam.srcObject=stream;await cam.play();mode='live';
+    st('Câmera pronta'+(stream.getVideoTracks()[0].label?': '+stream.getVideoTracks()[0].label:'.'));
   }catch(e){st('Não consegui abrir a câmera. Permita o acesso ou escolha um vídeo da galeria.')}
 }
-$('flip').onclick=async()=>{if(busy)return;facing=facing==='environment'?'user':'environment';await startCam()};
+$('flip').onclick=async()=>{if(busy)return;facing=facing==='environment'?'user':'environment';devId=null;triedWide=false;await startCam()};
+$('lens').onclick=async()=>{
+  if(busy)return;
+  if(!stream){await startCam();return}
+  facing='environment';triedWide=true;
+  const l=await lenses();if(l.length<2){st('Só encontrei uma lente traseira.');return}
+  const cur=stream.getVideoTracks()[0].getSettings().deviceId,i=l.findIndex(d=>d.deviceId===cur);
+  devId=l[(i+1)%l.length].deviceId;await startCam();
+};
 
 function mime(){return ['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm'].find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t))||''}
 function recordFor(s,secs,onTick){
