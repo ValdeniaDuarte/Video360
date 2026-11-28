@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Vídeo 360">
+<title>Vídeo 360 – Órbita Eventos</title>
+<style>
+:root{--bg:#fff5f8;--card:#fff;--tx:#3a1a28;--mut:#8a6676;--ac:#d6336c;--ac2:#fbd5e2;--bd:#f0c9d8;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1c1015;--card:#2a1820;--tx:#fbe9f0;--mut:#c69bad;--ac:#f06595;--ac2:#4a2432;--bd:#4a2e3a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#1c1015;--card:#2a1820;--tx:#fbe9f0;--mut:#c69bad;--ac:#f06595;--ac2:#4a2432;--bd:#4a2e3a;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:520px;margin:0 auto;padding:14px}
+h1{font-size:20px;margin:4px 0 12px}h1 span{color:var(--ac)}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px;margin-bottom:12px}
+canvas{width:100%;max-width:340px;display:block;margin:10px auto 0;border-radius:10px;background:#000}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+button,label.btn{font:inherit;border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:11px 14px;border-radius:10px;cursor:pointer;flex:1;text-align:center;min-width:100px}
+.p{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}
+input[type=file]{display:none}
+small{color:var(--mut);display:block;margin-top:6px}
+#st{text-align:center;font-weight:600;min-height:1.4em;margin-top:8px}
+#ov{position:fixed;inset:0;background:rgba(0,0,0,.85);display:none;flex-direction:column;align-items:center;justify-content:center;padding:16px;gap:10px;z-index:9}
+#ov video{max-width:100%;max-height:70vh;border-radius:8px;background:#000}
+#ov .row{width:100%;max-width:420px}
+</style>
+</head>
+<body>
+<main>
+<h1>Vídeo 360 – <span>Órbita Eventos</span></h1>
+
+<div class="card">
+  <strong>1. Moldura do evento</strong>
+  <div class="row"><label class="btn p" for="fFrame">Carregar moldura (PNG 9:16)</label><input id="fFrame" type="file" accept="image/png"></div>
+  <small id="fInfo">PNG vertical (ex.: 1080×1920) com a área do vídeo transparente.</small>
+</div>
+
+<div class="card">
+  <strong>2. Gravar</strong>
+  <canvas id="cv"></canvas>
+  <div id="st">Toque em “Gravar” para abrir a câmera.</div>
+  <div class="row">
+    <button class="p" id="rec">Gravar 14 s</button>
+    <button id="flip">Virar câmera</button>
+  </div>
+  <div class="row">
+    <label class="btn" for="fVid">Escolher vídeo da galeria</label><input id="fVid" type="file" accept="video/*">
+  </div>
+  <small>Grava 14 s sem som e descarta os 3 primeiros. Fica 8 s normais + os mesmos 8 s ao contrário em 1,2x (≈ 14,7 s). Os 3 s finais da gravação não entram. Mantenha a tela ligada durante o processamento.</small>
+</div>
+</main>
+
+<div id="ov">
+  <video id="out" controls playsinline loop muted autoplay></video>
+  <div class="row"><button class="p" id="sh">Compartilhar / Salvar</button><button id="cl">Fechar</button></div>
+  <small style="color:#fff;text-align:center">No iPhone: Compartilhar, depois “Salvar vídeo”.</small>
+</div>
+
+<video id="cam" playsinline muted style="display:none"></video>
+<script>
+const CW=720,CH=1280,FPS=24,SKIP=3,KEEP=8,RS=1.2,REC=14;
+const $=id=>document.getElementById(id),cv=$('cv'),ctx=cv.getContext('2d'),cam=$('cam');
+cv.width=CW;cv.height=CH;
+let frame=null,stream=null,facing='environment',mode='idle',busy=false,outBlob=null,outUrl=null;
+const st=t=>$('st').textContent=t;
+function cover(g,src,sw,sh){const s=Math.max(CW/sw,CH/sh);g.drawImage(src,(CW-sw*s)/2,(CH-sh*s)/2,sw*s,sh*s)}
+function tick(){
+  if(mode!=='render'){
+    ctx.fillStyle='#111';ctx.fillRect(0,0,CW,CH);
+    if(mode==='live'&&cam.videoWidth)cover(ctx,cam,cam.videoWidth,cam.videoHeight);
+    if(frame)ctx.drawImage(frame,0,0,CW,CH);
+  }
+  requestAnimationFrame(tick);
+}
+tick();
+
+function loadFrame(u,name){
+  return new Promise((ok,no)=>{const im=new Image();im.onload=()=>{frame=im;$('fInfo').textContent='Moldura carregada: '+(name||'');ok()};im.onerror=no;im.src=u});
+}
+$('fFrame').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  const r=new FileReader();
+  r.onload=async()=>{try{await loadFrame(r.result,f.name)}catch(x){$('fInfo').textContent='Não consegui abrir esse arquivo.';return}
+    try{localStorage.setItem('orbita_vframe',r.result);localStorage.setItem('orbita_vname',f.name)}catch(x){}};
+  r.readAsDataURL(f);
+};
+try{const u=localStorage.getItem('orbita_vframe');if(u)loadFrame(u,localStorage.getItem('orbita_vname')||'')}catch(e){}
+
+async function startCam(){
+  try{
+    if(stream)stream.getTracks().forEach(t=>t.stop());
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1080},height:{ideal:1920}},audio:false});
+    cam.srcObject=stream;await cam.play();mode='live';st('Câmera pronta.');
+  }catch(e){st('Não consegui abrir a câmera. Permita o acesso ou escolha um vídeo da galeria.')}
+}
+$('flip').onclick=async()=>{if(busy)return;facing=facing==='environment'?'user':'environment';await startCam()};
+
+function mime(){return ['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm'].find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t))||''}
+function recordFor(s,secs,onTick){
+  return new Promise(res=>{
+    const ch=[],mt=mime(),r=new MediaRecorder(s,mt?{mimeType:mt,videoBitsPerSecond:6e6}:{});
+    r.ondataavailable=e=>e.data.size&&ch.push(e.data);
+    r.onstop=()=>res(new Blob(ch,{type:r.mimeType||mt}));
+    r.start();const t0=performance.now();
+    const iv=setInterval(()=>{const el=(performance.now()-t0)/1000;onTick&&onTick(el);if(el>=secs){clearInterval(iv);r.stop()}},100);
+  });
+}
+$('rec').onclick=async()=>{
+  if(busy)return;
+  if(mode!=='live'){await startCam();if(mode!=='live')return}
+  busy=true;
+  const blob=await recordFor(stream,REC,t=>st(t<SKIP?'Gravando… (descartando os 3 primeiros s) '+Math.floor(t)+'s':'Gravando… '+Math.floor(t)+'/'+REC+' s'));
+  await process(blob);busy=false;
+};
+$('fVid').onchange=async e=>{const f=e.target.files[0];if(!f||busy)return;busy=true;await process(f);busy=false;e.target.value=''};
+
+const once=(el,ev,ms)=>new Promise(r=>{const f=()=>{el.removeEventListener(ev,f);r()};el.addEventListener(ev,f);setTimeout(f,ms)});
+
+async function process(blob){
+  mode='busy';
+  try{
+    const v=document.createElement('video');v.muted=true;v.playsInline=true;v.src=URL.createObjectURL(blob);
+    await once(v,'loadeddata',8000);
+    if(!isFinite(v.duration)){v.currentTime=1e101;await once(v,'seeked',3000);}
+    const avail=Math.min(KEEP,v.duration-SKIP);
+    if(!(avail>=1))throw new Error('Vídeo curto demais (precisa de pelo menos 4 s).');
+    const n=Math.floor(avail*FPS),c=document.createElement('canvas');c.width=CW;c.height=CH;
+    const g=c.getContext('2d'),blobs=[];
+    for(let i=0;i<n;i++){
+      v.currentTime=SKIP+i/FPS;await once(v,'seeked',1500);
+      g.fillStyle='#000';g.fillRect(0,0,CW,CH);cover(g,v,v.videoWidth,v.videoHeight);
+      blobs.push(await new Promise(r=>c.toBlob(r,'image/jpeg',.88)));
+      st('Preparando quadros '+(i+1)+'/'+n);
+    }
+    URL.revokeObjectURL(v.src);
+    const dur=n/FPS,T=dur+dur/RS,cache=new Map();
+    const want=(i,d)=>{
+      for(let k=0;k<8;k++){const j=i+d*k;
+        if(j>=0&&j<n&&!cache.has(j)){cache.set(j,null);createImageBitmap(blobs[j]).then(b=>{if(cache.has(j))cache.set(j,b)})}}
+      for(const [k,b] of cache)if(Math.abs(k-i)>16){if(b)b.close();cache.delete(k)}
+    };
+    want(0,1);await new Promise(r=>setTimeout(r,400));
+    mode='render';
+    const rp=recordFor(cv.captureStream(30),T+.3),t0=performance.now();let last=null;
+    await new Promise(done=>{(function loop(){
+      const t=(performance.now()-t0)/1000;
+      if(t>=T){done();return}
+      let i,d;
+      if(t<dur){i=Math.floor(t*FPS);d=1}else{i=Math.floor((dur-(t-dur)*RS)*FPS);d=-1}
+      i=Math.max(0,Math.min(n-1,i));want(i,d);
+      const b=cache.get(i);if(b)last=b;
+      if(last){ctx.drawImage(last,0,0,CW,CH);if(frame)ctx.drawImage(frame,0,0,CW,CH)}
+      st('Gerando vídeo… '+Math.round(t/T*100)+'%');
+      requestAnimationFrame(loop);
+    })()});
+    outBlob=await rp;
+    if(outUrl)URL.revokeObjectURL(outUrl);
+    outUrl=URL.createObjectURL(outBlob);$('out').src=outUrl;$('ov').style.display='flex';
+    st('Pronto! Grave outro quando quiser.');
+  }catch(e){st('Erro: '+(e.message||'não consegui processar o vídeo.'))}
+  mode=stream?'live':'idle';
+}
+$('cl').onclick=()=>{$('ov').style.display='none';$('out').pause()};
+$('sh').onclick=async()=>{
+  const ext=outBlob.type.includes('mp4')?'mp4':'webm',f=new File([outBlob],'video-orbita.'+ext,{type:outBlob.type});
+  try{
+    if(navigator.canShare&&navigator.canShare({files:[f]}))await navigator.share({files:[f],title:'Vídeo 360'});
+    else alert('Este navegador não abre o compartilhamento de arquivos. Tente pelo Safari (iPhone) ou Chrome (Android).');
+  }catch(e){}
+};
+</script>
+</body>
+</html>
