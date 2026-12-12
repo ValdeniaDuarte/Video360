@@ -47,7 +47,6 @@ small{color:var(--mut);display:block;margin-top:6px}
   <div class="row">
     <button class="p" id="rec">Gravar 15 s</button>
     <button id="flip">Virar câmera</button>
-    <button id="lens">Trocar lente</button>
   </div>
   <div class="row">
     <label class="btn" for="fVid">Escolher vídeo da galeria</label><input id="fVid" type="file" accept="video/*">
@@ -64,6 +63,13 @@ small{color:var(--mut);display:block;margin-top:6px}
   <small style="color:#fff;text-align:center">No iPhone: Compartilhar, depois “Salvar vídeo”.</small>
 </div>
 
+<div id="cf" style="position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;padding:20px;z-index:20">
+  <div style="background:var(--card);color:var(--tx);border-radius:16px;padding:20px;max-width:340px;width:100%;text-align:center">
+    <strong id="cfT" style="font-size:18px"></strong>
+    <p id="cfM" style="color:var(--mut);margin:10px 0 16px"></p>
+    <div class="row"><button id="cfN">Não</button><button class="p" id="cfY">Sim, gravar</button></div>
+  </div>
+</div>
 <video id="cam" playsinline muted style="display:none"></video>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script>
@@ -96,36 +102,36 @@ $('fFrame').onchange=e=>{
 try{const u=localStorage.getItem('orbita_vframe');if(u)loadFrame(u,localStorage.getItem('orbita_vname')||'')}catch(e){}
 
 let devId=null,triedWide=false;
-const isBack=d=>!/front|frontal|user/i.test(d.label);
+const isBack=d=>!/front|frontal|user|selfie/i.test(d.label);
+const isUltra=d=>/ultra|0[.,]5/i.test(d.label);
 async function lenses(){
   try{return (await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput'&&isBack(d))}catch(e){return []}
 }
 async function startCam(){
+  let note='';
   try{
     if(stream)stream.getTracks().forEach(t=>t.stop());
-    const vc={width:{ideal:1080},height:{ideal:1920}};
-    if(devId)vc.deviceId={exact:devId};else vc.facingMode=facing;
-    stream=await navigator.mediaDevices.getUserMedia({video:vc,audio:false});
+    const base={width:{ideal:1080},height:{ideal:1920}};
+    try{
+      stream=await navigator.mediaDevices.getUserMedia({video:devId?{...base,deviceId:{exact:devId}}:{...base,facingMode:facing},audio:false});
+    }catch(e){
+      if(!devId)throw e;
+      devId=null;stream=await navigator.mediaDevices.getUserMedia({video:{...base,facingMode:facing},audio:false});
+    }
     if(facing==='environment'&&!devId&&!triedWide){
       triedWide=true;
-      const w=(await lenses()).find(d=>/ultra|ang?ular|0[.,]5/i.test(d.label));
+      const w=(await lenses()).find(isUltra);
       if(w){devId=w.deviceId;return startCam()}
+      note=' (não achei a lente 0,5x neste aparelho)';
     }
     try{const tr=stream.getVideoTracks()[0],cp=tr.getCapabilities?tr.getCapabilities():{};
       if(cp.zoom&&cp.zoom.min<1)await tr.applyConstraints({advanced:[{zoom:cp.zoom.min}]})}catch(x){}
     cam.srcObject=stream;await cam.play();mode='live';
-    st('Câmera pronta'+(stream.getVideoTracks()[0].label?': '+stream.getVideoTracks()[0].label:'.'));
+    const lb=stream.getVideoTracks()[0].label;
+    st('Câmera pronta'+(lb?': '+lb:'')+note);
   }catch(e){st('Não consegui abrir a câmera. Permita o acesso ou escolha um vídeo da galeria.')}
 }
 $('flip').onclick=async()=>{if(busy)return;facing=facing==='environment'?'user':'environment';devId=null;triedWide=false;await startCam()};
-$('lens').onclick=async()=>{
-  if(busy)return;
-  if(!stream){await startCam();return}
-  facing='environment';triedWide=true;
-  const l=await lenses();if(l.length<2){st('Só encontrei uma lente traseira.');return}
-  const cur=stream.getVideoTracks()[0].getSettings().deviceId,i=l.findIndex(d=>d.deviceId===cur);
-  devId=l[(i+1)%l.length].deviceId;await startCam();
-};
 
 function mime(){return ['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm'].find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t))||''}
 function recordFor(s,secs,onTick){
@@ -137,9 +143,11 @@ function recordFor(s,secs,onTick){
     const iv=setInterval(()=>{const el=(performance.now()-t0)/1000;onTick&&onTick(el);if(el>=secs){clearInterval(iv);r.stop()}},100);
   });
 }
+function ask(t,m){return new Promise(r=>{$('cfT').textContent=t;$('cfM').textContent=m;$('cf').style.display='flex';const done=v=>{$('cf').style.display='none';r(v)};$('cfY').onclick=()=>done(true);$('cfN').onclick=()=>done(false)})}
 $('rec').onclick=async()=>{
   if(busy)return;
   if(mode!=='live'){await startCam();if(mode!=='live')return}
+  busy=true;if(!await ask('Começar a gravar o vídeo?','Vai gravar '+REC+' s, sem som, e gerar um QR code.')){busy=false;return}
   busy=true;
   const blob=await recordFor(stream,REC,t=>st(t<SKIP?'Gravando… (descartando os 3 primeiros s) '+Math.floor(t)+'s':'Gravando… '+Math.floor(t)+'/'+REC+' s'));
   await process(blob);busy=false;
